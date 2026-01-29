@@ -1,0 +1,48 @@
+name: Cleanup Recipe Test Environment
+description: Cleanup Helm release and Neon database branch for a recipe test environment
+
+inputs:
+  pr_number:
+    description: 'Pull request number'
+    required: true
+  neon_project_id:
+    description: 'Neon project ID'
+    required: true
+  neon_api_key:
+    description: 'Neon API key'
+    required: true
+  namespace:
+    description: 'Kubernetes namespace'
+    required: false
+    default: 'weekly-tests'
+
+runs:
+  using: composite
+  steps:
+    # 1. Delete Helm release (idempotent)
+    - name: Uninstall Helm Release
+      shell: bash
+      run: |
+        echo "🗑️  Deleting Helm release: recipe-test-${{ inputs.pr_number }}"
+        helm uninstall recipe-test-${{ inputs.pr_number }} --namespace ${{ inputs.namespace }} || true
+        echo "✅ Helm cleanup completed"
+
+    # 2. Destroy test database (idempotent)
+    - name: Delete Neon Branch
+      shell: bash
+      run: |
+        echo "🗑️  Deleting Neon branch: preview-${{ inputs.pr_number }}"
+        curl -X DELETE "https://console.neon.tech/api/v2/projects/${{ inputs.neon_project_id }}/branches/preview-${{ inputs.pr_number }}" \
+          -H "Authorization: Bearer ${{ inputs.neon_api_key }}" \
+          -H "Accept: application/json" || true
+        echo "✅ Neon branch cleanup completed"
+
+    - name: Cleanup Summary
+      if: always()
+      shell: bash
+      run: |
+        echo ""
+        echo "🧹 Cleanup completed for PR #${{ inputs.pr_number }}"
+        echo "📦 Helm release: recipe-test-${{ inputs.pr_number }}"
+        echo "🗄️  Neon branch: preview-${{ inputs.pr_number }}"
+        echo "✅ Cleanup action finished (idempotent - safe to run multiple times)"

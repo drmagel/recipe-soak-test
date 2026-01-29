@@ -1,0 +1,42 @@
+{{ $name := .Release.Name }}
+{{ $namespace := .Release.Namespace }}
+{{ $global := .Values.global }}
+{{ $test := .Values.test }}
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-daily-recipe-test
+  namespace: {{ $namespace }}
+  labels:
+    {{- tpl (toYaml $global.labels) | nindent 4 }}
+    app.kubernetes.io/component: recipe-test
+spec:
+  schedule: {{ $test.schedule }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- tpl (toYaml $global.labels) | nindent 12 }}
+            app.kubernetes.io/component: recipe-test
+        spec:
+          restartPolicy: OnFailure
+          containers:
+            - name: recipe-engine
+              image: {{ $test.image }}
+              imagePullPolicy: {{ $test.image_pull_policy }}
+              env:
+                - name: DATABASE_URL
+                  value: {{ $test.database_url | quote }}
+              resources:
+                requests:
+                  memory: "512Mi"
+                  cpu: "250m"
+                limits:
+                  memory: "1Gi"
+                  cpu: "1000m"

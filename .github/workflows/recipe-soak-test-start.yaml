@@ -1,0 +1,76 @@
+name: PR Recipe Weekly Test
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - 'recipes/**'
+
+concurrency:
+  group: recipe-test-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  setup-and-deploy:
+    runs-on: arc-runner-arm64-tools
+    outputs:
+      branch_id: ${{ steps.create-branch.outputs.branch_id }}
+      db_url: ${{ steps.create-branch.outputs.db_url }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 0. Cleanup existing resources if PR is being synchronized or reopened
+      - name: Cleanup Existing Resources
+        if: github.event.action == 'synchronize' || github.event.action == 'reopened'
+        uses: ./.github/actions/cleanup-recipe-test
+        with:
+          pr_number: ${{ github.event.pull_request.number }}
+          neon_project_id: ${{ vars.NEON_PROJECT_ID }}
+          neon_api_key: ${{ secrets.NEON_API_KEY }}
+          namespace: weekly-tests
+
+      # 1. Create an identical copy of the master database
+      - name: Create Neon Branch
+        id: create-branch
+        uses: neondatabase/create-branch-action@v5
+        with:
+          project_id: ${{ vars.NEON_PROJECT_ID }}
+          parent_id: main
+          branch_name: preview-${{ github.event.pull_request.number }}
+          api_key: ${{ secrets.NEON_API_KEY }}
+
+      # 2. Deploy to Kubernetes using Helm
+      - name: Deploy to K8s
+        run: |
+          helm install recipe-test-${{ github.event.pull_request.number }} ./recipes/weekly-test \
+            --set master.database_url=${{ secrets.MASTER_DB_URL }} \
+            --set test.database_url=${{ steps.create-branch.outputs.db_url }} \
+            --namespace weekly-tests \
+            --create-namespace \
+            --wait \
+            --timeout 5m
+
+      - name: Deployment Summary
+        run: |
+          echo "✅ Recipe test environment deployed successfully"
+          echo "📦 Release: recipe-test-${{ github.event.pull_request.number }}"
+          echo "🗄️  Neon Branch: preview-${{ github.event.pull_request.number }}"
+          echo "🔗 Database URL: ${{ steps.create-branch.outputs.db_url }}"
+          echo "⏰ Environment will auto-cleanup after 7 days or when PR is closed"
+
+  cleanup-on-failure:
+    runs-on: arc-runner-arm64-tools
+    if: failure()
+    needs: setup-and-deploy
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cleanup Failed Deployment
+        uses: ./.github/actions/cleanup-recipe-test
+        with:
+          pr_number: ${{ github.event.pull_request.number }}
+          neon_project_id: ${{ vars.NEON_PROJECT_ID }}
+          neon_api_key: ${{ secrets.NEON_API_KEY }}
+          namespace: weekly-tests

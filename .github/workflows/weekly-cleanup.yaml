@@ -1,0 +1,80 @@
+name: Stale Preview Cleanup
+
+on:
+  schedule:
+    - cron: '0 0 * * *'  # Runs every night at midnight UTC
+  workflow_dispatch:  # Allow manual triggering
+
+concurrency:
+  group: weekly-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup-stale-resources:
+    runs-on: arc-runner-arm64-tools
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # 1. Delete stale Helm releases older than 7 days
+      - name: Delete Stale Helm Releases (Older than 7 Days)
+        run: |
+          echo "🔍 Searching for stale Helm releases..."
+          
+          # Calculate timestamp for 7 days ago
+          SEVEN_DAYS_AGO=$(date -u -d '7 days ago' +%s)
+          
+          # List all Helm releases matching 'recipe-test-*' in weekly-tests namespace
+          STALE_RELEASES=$(helm list --namespace weekly-tests --filter 'recipe-test-*' --output json | \
+            jq -r '.[] | select(.updated | fromdateiso8601 < '$SEVEN_DAYS_AGO') | .name')
+          
+          if [ -z "$STALE_RELEASES" ]; then
+            echo "✅ No stale Helm releases found"
+          else
+            echo "🗑️  Found stale Helm releases:"
+            echo "$STALE_RELEASES"
+            echo ""
+            
+            echo "$STALE_RELEASES" | while read -r RELEASE; do
+              echo "Deleting stale Helm release: $RELEASE"
+              helm uninstall "$RELEASE" --namespace weekly-tests
+              echo "✅ Deleted: $RELEASE"
+            done
+          fi
+
+      # 2. Delete stale Neon branches older than 7 days
+      - name: Delete Neon Branches Older than 7 Days
+        run: |
+          echo "🔍 Searching for stale Neon branches..."
+          
+          # Calculate timestamp for 7 days ago in ISO format
+          SEVEN_DAYS_AGO=$(date -u -d '7 days ago' +%Y-%m-%dT%H:%M:%SZ)
+          
+          # Fetch all branches starting with 'preview-' that were created more than 7 days ago
+          STALE_BRANCHES=$(curl -s -X GET "https://console.neon.tech/api/v2/projects/${{ vars.NEON_PROJECT_ID }}/branches" \
+            -H "Authorization: Bearer ${{ secrets.NEON_API_KEY }}" \
+            -H "Accept: application/json" | \
+            jq -r '.branches[] | select(.name | startswith("preview-")) | select(.created_at < "'$SEVEN_DAYS_AGO'") | .id')
+          
+          if [ -z "$STALE_BRANCHES" ]; then
+            echo "✅ No stale Neon branches found"
+          else
+            echo "🗑️  Found stale Neon branches:"
+            echo "$STALE_BRANCHES"
+            echo ""
+            
+            for BRANCH_ID in $STALE_BRANCHES; do
+              echo "Deleting stale Neon branch: $BRANCH_ID"
+              curl -s -X DELETE "https://console.neon.tech/api/v2/projects/${{ vars.NEON_PROJECT_ID }}/branches/$BRANCH_ID" \
+                -H "Authorization: Bearer ${{ secrets.NEON_API_KEY }}" \
+                -H "Accept: application/json"
+              echo "✅ Deleted branch: $BRANCH_ID"
+            done
+          fi
+
+      - name: Cleanup Summary
+        if: always()
+        run: |
+          echo "🧹 Cleanup job completed"
+          echo "📅 Cleaned up resources older than 7 days"
+          echo "⏰ Next cleanup: $(date -u -d 'tomorrow' +%Y-%m-%d) at 00:00 UTC"

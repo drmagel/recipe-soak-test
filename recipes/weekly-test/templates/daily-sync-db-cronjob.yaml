@@ -1,0 +1,74 @@
+{{ $name := .Release.Name }}
+{{ $namespace := .Release.Namespace }}
+{{ $global := .Values.global }}
+{{ $master := .Values.master }}
+{{ $test := .Values.test }}
+
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $name }}-daily-sync
+  namespace: {{ $namespace }}
+  labels:
+    {{- tpl (toYaml $global.labels) | nindent 4 }}
+    app.kubernetes.io/component: data-sync
+  spec:
+    schedule: {{ $master.schedule }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        metadata:
+          labels:
+            {{- tpl (toYaml $global.labels) | nindent 12 }}
+            app.kubernetes.io/component: data-sync
+        spec:
+          restartPolicy: OnFailure
+          volumes:
+            - name: tmp
+              emptyDir: {}
+          containers:
+            - name: db-sync
+              image: {{ $master.image }}
+              imagePullPolicy: {{ $master.image_pull_policy }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+              command:
+                - /bin/sh
+                - -c
+                - |
+                  set -e
+                  echo "Starting daily sync of raw_data schema..."
+                  echo "$(date): Dumping raw_data schema from master database"
+                  
+                  # Dump only the 'raw_data' schema from the master database
+                  pg_dump "$MASTER_DATABASE_URL" -n raw_data -f /tmp/raw_data.sql
+                  
+                  echo "$(date): Dropping existing raw_data schema in test database"
+                  # Drop the existing raw_data schema in the test database
+                  psql "$TEST_DATABASE_URL" -c "DROP SCHEMA IF EXISTS raw_data CASCADE;"
+                  
+                  echo "$(date): Restoring raw_data schema to test database"
+                  # Restore the raw_data schema to the test database
+                  psql "$TEST_DATABASE_URL" < /tmp/raw_data.sql
+                  
+                  echo "$(date): Daily sync completed successfully"
+                  
+                  # Cleanup
+                  rm -f /tmp/raw_data.sql
+              env:
+                - name: MASTER_DATABASE_URL
+                  value: {{ $master.database_url | quote }}
+                - name: TEST_DATABASE_URL
+                  value: {{ $test.database_url | quote }}
+              resources:
+                requests:
+                  memory: "256Mi"
+                  cpu: "100m"
+                limits:
+                  memory: "512Mi"
+                  cpu: "500m"

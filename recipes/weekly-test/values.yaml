@@ -1,0 +1,18 @@
+global:
+  labels:
+    app.kubernetes.io/name: weekly-test
+    app.kubernetes.io/instance: "{{ $.Release.Name }}"
+    app.kubernetes.io/version: "{{ $.Chart.AppVersion }}"
+    app.kubernetes.io/managed-by: "{{ $.Release.Service }}"
+    app.kubernetes.io/part-of: recipe-testing
+
+master:
+  database_url: "REPLACE"
+  image: postgres:17-alpine
+  image_pull_policy: IfNotPresent
+  schedule: "0 0 * * *"  # Run daily at midnight UTC
+test:
+  database_url: "REPLACE"
+  image: huskeys/recipe-engine:latest
+  image_pull_policy: IfNotPresent
+  schedule: "30 * * * *"  # Run every hour at 30 minutes past the hour

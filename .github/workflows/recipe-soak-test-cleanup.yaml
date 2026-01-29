@@ -1,0 +1,27 @@
+name: Cleanup on PR Close
+
+on:
+  pull_request:
+    types: [closed]
+    paths:
+      - 'recipes/**'
+
+concurrency:
+  group: recipe-cleanup-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  cleanup-resources:
+    runs-on: arc-runner-arm64-tools
+    if: always()
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Cleanup Recipe Test Environment
+        uses: ./.github/actions/cleanup-recipe-test
+        with:
+          pr_number: ${{ github.event.pull_request.number }}
+          neon_project_id: ${{ vars.NEON_PROJECT_ID }}
+          neon_api_key: ${{ secrets.NEON_API_KEY }}
+          namespace: weekly-tests
