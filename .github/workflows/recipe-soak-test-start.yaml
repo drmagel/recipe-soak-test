@@ -13,6 +13,7 @@ concurrency:
 jobs:
   setup-and-deploy:
     runs-on: arc-runner-arm64-tools
+    if: github.event.pull_request.head.ref == 'drmagel-green-work'
     outputs:
       branch_id: ${{ steps.create-branch.outputs.branch_id }}
       db_url: ${{ steps.create-branch.outputs.db_url }}
