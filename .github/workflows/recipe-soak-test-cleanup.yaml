@@ -13,7 +13,7 @@ concurrency:
 jobs:
   cleanup-resources:
     runs-on: arc-runner-arm64-tools
-    if: always()
+    if: always() && github.event.pull_request.head.ref == 'drmagel-green-work'
     steps:
       - name: Checkout
         uses: actions/checkout@v4
